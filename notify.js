@@ -1,16 +1,11 @@
-const request = require("request");
-
 // Sends an IFTTT notification to my phone
 module.exports = text => {
-	request.post(
+	fetch(
 		"https://maker.ifttt.com/trigger/notification_endpoint/with/key/cIslveLjbfBDQsMx1-toPLh1VpRquJBDLp8NCddG2wN",
 		{
-			json: true,
-			body: {
-				value1: text,
-				value2: "",
-				value3: ""
-			}
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ value1: text, value2: "", value3: "" })
 		}
-	);
+	).catch(error => console.log("notify failed", error.message));
 };

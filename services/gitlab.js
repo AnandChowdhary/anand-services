@@ -1,4 +1,3 @@
-const request = require("request");
 const dayjs = require("dayjs");
 const notify = require("../notify");
 
@@ -16,58 +15,62 @@ const today = dayjs()
 	.format("YYYY-MM-DD");
 let previousSha = "";
 
-const tokenVerify = () => {
-	request(
-		{
-			uri:
-				"https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/token.txt?access_token=" +
-				process.env.GITHUB_TOKEN,
-			headers: {
-				"User-Agent": "AnandChowdhary"
-			}
-		},
-		(error, response, body) => {
-			if (error) return;
-			const tokenFileSha = JSON.parse(body).sha;
-			request(
-				{
-					method: "PUT",
-					uri: `https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/token.txt?access_token=${
-						process.env.GITHUB_TOKEN
-					}`,
-					body: {
-						content: Buffer.from(new Date().toString()).toString("base64"),
-						sha: tokenFileSha,
-						message: "Checking if token still works",
-						signature: process.env.PGP_SIGNATURE
-					},
-					json: true,
-					headers: {
-						// GitHub likes it if you set your username as the user-agent
-						"User-Agent": "AnandChowdhary"
-					}
-				},
-				(error, response, body) => {
-					if (error) {
-						notify(
-							"GitHub write token doesn't work anymore!"
-						);
-					}
-				}
-			);
+const githubHeaders = {
+	// GitHub likes it if you set your username as the user-agent
+	"User-Agent": "AnandChowdhary"
+};
+
+const github = async (url, options = {}) => {
+	const response = await fetch(url, {
+		...options,
+		headers: {
+			...githubHeaders,
+			...(options.body ? { "Content-Type": "application/json" } : {}),
+			...(options.headers || {})
 		}
-	);
-}
+	});
+	const text = await response.text();
+	try {
+		return JSON.parse(text);
+	} catch (e) {
+		return text;
+	}
+};
+
+const tokenVerify = async () => {
+	try {
+		const tokenFile = await github(
+			"https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/token.txt?access_token=" +
+				process.env.GITHUB_TOKEN
+		);
+		await github(
+			`https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/token.txt?access_token=${
+				process.env.GITHUB_TOKEN
+			}`,
+			{
+				method: "PUT",
+				body: JSON.stringify({
+					content: Buffer.from(new Date().toString()).toString("base64"),
+					sha: tokenFile.sha,
+					message: "Checking if token still works",
+					signature: process.env.PGP_SIGNATURE
+				})
+			}
+		);
+	} catch (error) {
+		notify("GitHub write token doesn't work anymore!");
+	}
+};
 
 module.exports = (req, res) => {
 	tokenVerify();
-	request(
-		{
-			uri: `https://gitlab.elnino.tech/api/v4/events?action=pushed&after=${yesterday}&before=${today}&private_token=${
-				process.env.GITLAB_TOKEN
-			}`
-		},
-		(error, response, body) => {
+	fetch(
+		`https://gitlab.elnino.tech/api/v4/events?action=pushed&after=${yesterday}&before=${today}&private_token=${
+			process.env.GITLAB_TOKEN
+		}`
+	)
+		.then(response => response.text())
+		.then(async body => {
 			const commits = [];
 			try {
 				body = JSON.parse(body);
@@ -87,64 +90,47 @@ module.exports = (req, res) => {
 			} catch (e) {}
 			let index = 1;
 			const githubCommits = commits.map(commit => () =>
-				new Promise((resolve, reject) => {
-					const newString = commit.message;
-					request(
-						{
-							method: "PUT",
-							uri: `https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/file.txt?access_token=${
-								process.env.GITHUB_TOKEN
-							}`,
-							body: {
-								content: Buffer.from(newString).toString("base64"),
-								sha: previousSha,
-								message: commit.message,
-								signature: process.env.PGP_SIGNATURE
-							},
-							json: true,
-							headers: {
-								// GitHub likes it if you set your username as the user-agent
-								"User-Agent": "AnandChowdhary"
-							}
-						},
-						(error, response, body) => {
-							previousSha = body.content.sha;
-							console.log(
-								`(${index}/${commits.length}) ${
-									commit.message.split("GitLab commit: ")[1].split(" ")[0]
-								}`
-							);
-							index++;
-							if (error) return reject();
-							resolve();
-						}
-					);
-				})
+				github(
+					`https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/file.txt?access_token=${
+						process.env.GITHUB_TOKEN
+					}`,
+					{
+						method: "PUT",
+						body: JSON.stringify({
+							content: Buffer.from(commit.message).toString("base64"),
+							sha: previousSha,
+							message: commit.message,
+							signature: process.env.PGP_SIGNATURE
+						})
+					}
+				)
+					.then(body => {
+						previousSha = body.content.sha;
+						console.log(
+							`(${index}/${commits.length}) ${
+								commit.message.split("GitLab commit: ")[1].split(" ")[0]
+							}`
+						);
+						index++;
+					})
+					.catch(() => {})
 			);
 
 			res.json(commits);
 
-			request(
-				{
-					uri:
-						"https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/file.txt?access_token=" +
-						process.env.GITHUB_TOKEN,
-					headers: {
-						"User-Agent": "AnandChowdhary"
-					}
-				},
-				(error, response, body) => {
-					if (error) res.json("Error", error);
-					previousSha = JSON.parse(body).sha;
-					promiseSerial(githubCommits)
-						.then(() => {
-							console.log("Completed!");
-						})
-						.catch(error => {
-							console.log("Error!", error);
-						});
-				}
-			);
-		}
-	);
+			try {
+				const file = await github(
+					"https://api.github.com/repos/AnandChowdhary/gitlab-commits/contents/file.txt?access_token=" +
+						process.env.GITHUB_TOKEN
+				);
+				previousSha = file.sha;
+				await promiseSerial(githubCommits).then(() => console.log("Completed!"));
+			} catch (error) {
+				console.log("Error!", error);
+			}
+		})
+		.catch(error => {
+			res.json({ error: error.message });
+		});
 };
+
