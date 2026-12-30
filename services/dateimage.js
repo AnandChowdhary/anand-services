@@ -9,7 +9,7 @@ module.exports = (req, res) => {
 	ctx.fillStyle = "rgba(255,0,0, 0.5)";
 	ctx.fillRect(0, 0, 500, 130);
 	var fnt = PImage.registerFont(__dirname + "/font.ttf", "Source Sans Pro");
-	fnt.load(() => {
+	fnt.load().then(() => {
 		ctx.fillStyle = "#ffffff";
 		ctx.font = "48pt 'Source Sans Pro'";
 		ctx.fillText(new Date().toLocaleString(), 50, 80);
